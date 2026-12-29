@@ -14,7 +14,7 @@
 // no gate. Env overrides for tests: REQUIRE_SKILL_CONFIG, REQUIRE_SKILL_STATE_DIR.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 let input;
 try { input = JSON.parse(readFileSync(0, 'utf8')); } catch { process.exit(0); }
@@ -23,8 +23,26 @@ const ti = input.tool_input || {};
 const sid = String(input.session_id || 'nosession');
 const cwd = input.cwd || process.cwd();
 
-const cfgPath = process.env.REQUIRE_SKILL_CONFIG || join(cwd, '.claude', 'require-skill.json');
-if (!existsSync(cfgPath)) process.exit(0);
+// The config sits at the checkout root, but Claude Code runs a hook in the session's cwd,
+// which may be a subdirectory. Nearest wins: walk up to the checkout root (the directory
+// holding .git), so a worktree keeps its own file; then fall back to the directory the
+// session started in.
+const findConfig = (name, from) => {
+  for (let d = resolve(from); ; d = dirname(d)) {
+    const p = join(d, '.claude', name);
+    if (existsSync(p)) return p;
+    if (existsSync(join(d, '.git')) || dirname(d) === d) break;
+  }
+  const p = process.env.CLAUDE_PROJECT_DIR ? join(process.env.CLAUDE_PROJECT_DIR, '.claude', name) : '';
+  return p && existsSync(p) ? p : '';
+};
+
+const found = process.env.REQUIRE_SKILL_CONFIG ? '' : findConfig('require-skill.json', cwd);
+const cfgPath = process.env.REQUIRE_SKILL_CONFIG || found;
+if (!cfgPath || !existsSync(cfgPath)) process.exit(0);
+// Rule globs are written from the checkout root, so paths are measured from the root
+// the config was found in, not from the subdirectory the session happens to be in.
+const base = found ? dirname(dirname(found)) : cwd;
 let cfg;
 try { cfg = JSON.parse(readFileSync(cfgPath, 'utf8')); } catch { process.exit(0); }
 const rules = cfg.rules || [];
@@ -45,7 +63,7 @@ const globRe = (g) => {
 const matches = (rel, g) => globRe(g).test(rel);
 const relPath = (p) => {
   if (!p) return '';
-  const r = isAbsolute(p) ? relative(cwd, p) : p;
+  const r = relative(base, isAbsolute(p) ? p : resolve(cwd, p));
   return r.replace(/\\/g, '/');
 };
 

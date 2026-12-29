@@ -19,6 +19,7 @@
 // a note the model reads costs nothing and prevents the repeat.
 import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
 
 // `rm` whose option tokens carry a recursive flag: -r, -rf, -fr, -Rf, -f -r, --recursive.
 // Plain `rm -f file` is one file; if it sits in a guarded path, askPaths catches it.
@@ -151,10 +152,25 @@ const raw = (call.tool_input || {}).command || '';
 if (!raw.trim()) process.exit(0);
 const cmd = stripWrittenHeredocs(raw);
 
+// The config sits at the checkout root, but Claude Code runs a hook in the session's cwd,
+// which may be a subdirectory. Nearest wins: walk up to the checkout root (the directory
+// holding .git), so a worktree keeps its own file; then fall back to the directory the
+// session started in.
+const findConfig = (name, from) => {
+  for (let d = resolve(from); ; d = dirname(d)) {
+    const p = join(d, '.claude', name);
+    if (existsSync(p)) return p;
+    if (existsSync(join(d, '.git')) || dirname(d) === d) break;
+  }
+  const p = process.env.CLAUDE_PROJECT_DIR ? join(process.env.CLAUDE_PROJECT_DIR, '.claude', name) : '';
+  return p && existsSync(p) ? p : '';
+};
+
 let cfg = DEFAULTS;
-if (existsSync('.claude/guard.json')) {
+const guardPath = findConfig('guard.json', process.cwd());
+if (guardPath) {
   try {
-    const repo = JSON.parse(readFileSync('.claude/guard.json', 'utf8'));
+    const repo = JSON.parse(readFileSync(guardPath, 'utf8'));
     cfg = {
       ask: [...DEFAULTS.ask, ...(repo.ask || [])],
       deny: [...DEFAULTS.deny, ...(repo.deny || [])],

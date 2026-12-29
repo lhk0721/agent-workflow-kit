@@ -144,9 +144,13 @@ if (existsSync(settingsPath)) {
 settings.hooks ||= {};
 // Idempotent: find the group whose command names this script, replace it in place;
 // otherwise append. Rerunning install never duplicates an entry.
+// The path starts at the project root: Claude Code runs a hook in the session's cwd, and
+// a path relative to it stops resolving once the session moves into a subdirectory — the
+// hook then does not run, and for the guard that is silent. ${CLAUDE_PROJECT_DIR} is both
+// a placeholder Claude Code fills in and a variable bash expands, so it holds either way.
 const register = (event, script, matcher) => {
   const list = (settings.hooks[event] ||= []);
-  const entry = { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: `node .claude/hooks/${script}` }] };
+  const entry = { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: `node "\${CLAUDE_PROJECT_DIR}/.claude/hooks/${script}"` }] };
   const at = list.findIndex((g) => (g.hooks || []).some((h) => (h.command || '').includes(script)));
   if (at >= 0) list[at] = entry; else list.push(entry);
 };

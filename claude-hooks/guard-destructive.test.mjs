@@ -9,7 +9,7 @@
 // disk, `datasets/` mentioned inside a grep.
 // "warn" = the call is allowed and the hook attached additionalContext for the model.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -104,6 +104,21 @@ for (const d of [lone, shared]) {
   gitIn(d, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
 }
 gitIn(shared, 'worktree', 'add', '-q', join(tmp, 'shared-wt'), '-b', 'other');
+// The repo config is found from a subdirectory (walk up to the checkout root) and, from
+// outside the checkout, through CLAUDE_PROJECT_DIR. A worktree's own file wins over it.
+const cfgRepo = join(tmp, 'cfg');
+const cfgSub = join(cfgRepo, 'a', 'b');
+const elsewhere = join(tmp, 'elsewhere');
+gitIn(tmp, 'init', '-q', '-b', 'main', cfgRepo);
+for (const d of [cfgSub, elsewhere, join(cfgRepo, '.claude'), join(lone, '.claude')]) mkdirSync(d, { recursive: true });
+writeFileSync(join(cfgRepo, '.claude', 'guard.json'), JSON.stringify({ deny: [{ re: '\\bfrobnicate\\b', why: 'test' }] }));
+const CONFIG_CASES = [
+  ['frobnicate now', 'deny', 'Bash', cfgRepo],
+  ['frobnicate now', 'deny', 'Bash', cfgSub],
+  ['frobnicate now', 'allow', 'Bash', elsewhere],
+  ['frobnicate now', 'deny', 'Bash', elsewhere, { CLAUDE_PROJECT_DIR: cfgRepo }],
+  ['frobnicate now', 'allow', 'Bash', lone, { CLAUDE_PROJECT_DIR: cfgRepo, GUARD_TEST_OWN_CONFIG: '1' }],
+];
 const WORKTREE_CASES = [
   ['git checkout main', 'allow', 'Bash', lone],
   ['git switch main', 'allow', 'Bash', lone],
@@ -147,7 +162,7 @@ const run = (command, tool, cwd, env) => {
     input: JSON.stringify({ tool_name: tool, tool_input: { command } }),
     encoding: 'utf8',
     cwd,
-    env: { ...process.env, AGENT_KIT_GUARD_ASK: '', ...(env || {}) },
+    env: { ...process.env, AGENT_KIT_GUARD_ASK: '', CLAUDE_PROJECT_DIR: '', ...(env || {}) },
   });
   if (r.status !== 0) return `error: ${r.stderr.trim()}`;
   if (!r.stdout.trim()) return 'allow';
@@ -180,12 +195,13 @@ const TIER_CASES = [
 ];
 
 let fail = 0;
-const all = [...CASES, ...pathCases, ...WORKTREE_CASES, ...TIER_CASES];
+const all = [...CASES, ...pathCases, ...WORKTREE_CASES, ...TIER_CASES, ...CONFIG_CASES];
 for (const [command, expect, tool = 'Bash', cwd, env] of all) {
+  if (env?.GUARD_TEST_OWN_CONFIG) writeFileSync(join(lone, '.claude', 'guard.json'), '{}');
   const got = run(command, tool, cwd, env);
   const ok = got === expect;
   if (!ok) fail++;
-  const where = cwd ? (cwd === lone ? ' [lone worktree]' : ' [shared worktree]') : env ? ` [ask tier ${env.AGENT_KIT_GUARD_ASK}]` : '';
+  const where = cwd ? (cwd === lone ? ' [lone worktree]' : cwd === shared ? ' [shared worktree]' : ` [${cwd === cfgRepo ? 'config root' : cwd === cfgSub ? 'subdirectory' : 'outside'}${env?.CLAUDE_PROJECT_DIR ? ', CLAUDE_PROJECT_DIR' : ''}]`) : env ? ` [ask tier ${env.AGENT_KIT_GUARD_ASK}]` : '';
   console.log(`${ok ? 'PASS' : 'FAIL'}  expect=${expect.padEnd(5)} got=${got.padEnd(5)} ${command.split('\n')[0]}${where}`);
 }
 rmSync(tmp, { recursive: true, force: true });

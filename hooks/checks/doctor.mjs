@@ -38,6 +38,14 @@ try { settings = JSON.parse(readFileSync('.claude/settings.json', 'utf8')); } ca
 const registered = (event, script) => (settings.hooks?.[event] || []).some((g) =>
   (g.hooks || []).some((h) => (h.command || '').includes(script)));
 check('PreToolUse guard registered in .claude/settings.json', registered('PreToolUse', 'guard-destructive.mjs'), 'reinstall the kit (install.mjs)');
+// Claude Code runs a hook in the session's cwd. A kit hook registered by a relative path
+// is not found once the session moves into a subdirectory — and then it just does not run.
+{
+  const relative = Object.values(settings.hooks || {}).flat().flatMap((g) => g.hooks || [])
+    .map((h) => h.command || '')
+    .filter((c) => /\.claude\/hooks\/[\w-]+\.mjs/.test(c) && !c.includes('CLAUDE_PROJECT_DIR'));
+  if (relative.length) warn(`${relative.length} hook command(s) in .claude/settings.json use a path relative to the cwd (${relative[0]}) — they stop running when the session leaves the repo root; rerun install.mjs`);
+}
 // The ask tier can be turned down per user (env) or per repo (guard.json). Not a
 // failure — but it must be visible, or "the guard is on" means less than it says.
 {
