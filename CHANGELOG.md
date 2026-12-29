@@ -89,6 +89,16 @@ by hand; a version without it needs only the rerun.
 
 ### Fixed
 
+- Claude Code hooks: the hooks run, and keep the repo's config, when the session is not
+  at the repo root. Claude Code runs a hook in the session's current directory, and the
+  installer registered `node .claude/hooks/<script>`, so after the session moved into a
+  subdirectory the script was not found and the hook did not run — for the guard, with no
+  message. The installer now registers `node "${CLAUDE_PROJECT_DIR}/.claude/hooks/<script>"`.
+  `guard-destructive` and `require-skill` also read `.claude/guard.json` and
+  `.claude/require-skill.json` from the cwd; they now walk up to the checkout root (so
+  a worktree keeps its own file) and fall back to `CLAUDE_PROJECT_DIR`, and
+  `require-skill` measures rule paths from that root. `doctor` warns about a hook still
+  registered by a relative path. ([#39])
 - `report-figures` manuscript page: Shift-click in select mode adds a heading, paragraph, list
   or line to the selection. The browser turned the click into a text selection from
   the previous click, and the page ignores a click while text is selected, so only the
@@ -518,3 +528,4 @@ First release.
 [#35]: https://github.com/lhk0721/agent-workflow-kit/pull/35
 [#36]: https://github.com/lhk0721/agent-workflow-kit/pull/36
 [#37]: https://github.com/lhk0721/agent-workflow-kit/pull/37
+[#39]: https://github.com/lhk0721/agent-workflow-kit/pull/39

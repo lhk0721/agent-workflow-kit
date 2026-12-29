@@ -7,7 +7,7 @@
 // expected decision is 'allow' (no output) or 'deny'. Marker state carries across cases
 // in order, exactly as it does inside a session.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, utimesSync, writeFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +42,26 @@ const run = (tool_name, tool_input) => {
     : out.permissionDecisionReason.includes('Skill(ko-writing)') ? ':ko-writing' : '');
 };
 
+// Without REQUIRE_SKILL_CONFIG the hook finds the repo's own file: from a subdirectory
+// (walk up to the checkout root) or, outside the checkout, through CLAUDE_PROJECT_DIR.
+// Paths are then measured from that root, so `app/**` still means the repo's app/.
+const repo = join(root, 'repo');
+const sub = join(repo, 'app', 'deep');
+const outside = join(root, 'outside');
+for (const d of [join(repo, '.claude'), join(repo, '.git'), sub, outside]) mkdirSync(d, { recursive: true });
+writeFileSync(join(repo, '.claude', 'require-skill.json'), JSON.stringify({ rules: [{ skill: 'ko-ui-text', paths: ['app/**'] }] }));
+const runIn = (cwd, file_path, projectDir = '') => {
+  const r = spawnSync(process.execPath, [HOOK], {
+    input: JSON.stringify({ session_id: sid + '-found', cwd, tool_name: 'Write', tool_input: { file_path, content: KO } }),
+    encoding: 'utf8',
+    env: { ...process.env, REQUIRE_SKILL_CONFIG: '', CLAUDE_PROJECT_DIR: projectDir, REQUIRE_SKILL_STATE_DIR: stateDir },
+  });
+  if (r.status !== 0) return `error: ${r.stderr.trim()}`;
+  if (!r.stdout.trim()) return 'allow';
+  const out = JSON.parse(r.stdout).hookSpecificOutput;
+  return out.permissionDecision + (out.permissionDecisionReason.includes('Skill(ko-ui-text)') ? ':ko-ui-text' : '');
+};
+
 const ageMarkers = (hours) => {
   const t = new Date(Date.now() - hours * 3600e3);
   for (const f of readdirSync(stateDir)) utimesSync(join(stateDir, f), t, t);
@@ -64,6 +84,12 @@ const CASES = [
   ['Windows absolute path inside repo', () => run('Write', { file_path: join(root, 'app', 'x.js'), content: KO }), 'allow'],
   ['markers older than the TTL', () => { ageMarkers(3); return run('Write', { file_path: 'docs/x.md', content: KO }); }, 'deny:ko-writing'],
   ['notebook cell', () => run('NotebookEdit', { notebook_path: 'nb/a.ipynb', new_source: KO }), 'deny:ko-writing'],
+  ['config found from the repo root', () => runIn(repo, 'app/x.js'), 'deny:ko-ui-text'],
+  ['config found from a subdirectory, relative path', () => runIn(sub, 'x.js'), 'deny:ko-ui-text'],
+  ['config found from a subdirectory, absolute path', () => runIn(sub, join(repo, 'app', 'y.js')), 'deny:ko-ui-text'],
+  ['subdirectory, file no rule covers', () => runIn(sub, join(repo, 'docs', 'z.md')), 'allow'],
+  ['outside the checkout, no project dir', () => runIn(outside, join(repo, 'app', 'x.js')), 'allow'],
+  ['outside the checkout, CLAUDE_PROJECT_DIR', () => runIn(outside, join(repo, 'app', 'x.js'), repo), 'deny:ko-ui-text'],
 ];
 
 let fail = 0;

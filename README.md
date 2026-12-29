@@ -297,7 +297,9 @@ Enabled per clone through `core.hooksPath`.
 
 ### Claude Code hooks
 
-Registered in `.claude/settings.json`; the installer replaces only its own entries.
+Registered in `.claude/settings.json`; the installer replaces only its own entries. Each
+command starts at `${CLAUDE_PROJECT_DIR}`, so the hooks run from any directory the session
+moves into, and the two config files are found from a subdirectory too.
 
 | Event | Hook | Effect |
 | --- | --- | --- |
